@@ -62,8 +62,7 @@ jobs:
       - name: Emulator dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libpulse0 libgl1 libxcomposite1 libxcursor1 libxi6 libxtst6 libnss3 libgbm1 libasound2 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xfixes0 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-image0 libxcb-sync1 || true
-          ls -l device-test.sh
+          sudo apt-get install -y -qq libpulse0 libgl1 libxcomposite1 libxcursor1 libxi6 libxtst6 libnss3 libgbm1 libasound2 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xfixes0 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-image0 libxcb-sync1 ffmpeg || true
       - name: Run the app on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -86,3 +85,14 @@ jobs:
             out/
             logcat/
           retention-days: 14
+      - name: Publish screenshots into the repo
+        if: always()
+        run: |
+          git config user.email "ci@example.com"
+          git config user.name "ci"
+          mkdir -p shots
+          cp out/*.png shots/ 2>/dev/null || true
+          ls -l shots | head -20
+          git add shots
+          git commit -m "device screenshots [skip ci]" || true
+          git push || true
