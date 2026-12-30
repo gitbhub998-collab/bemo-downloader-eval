@@ -1,0 +1,77 @@
+name: evaluation-build-and-device-test
+# Temporary evaluation scaffolding for YTDLnis (GPL-3.0). The upstream source is cloned inside the build job.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream source
+        run: git clone --depth 1 https://github.com/deniscerri/ytdlnis.git src
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Create evaluation keystore
+        run: |
+          cd src
+          keytool -genkeypair -v -keystore eval.jks -alias eval -keyalg RSA -keysize 4096 -validity 3650 -storepass evaleval -keypass evaleval -dname "CN=Evaluation Only, O=Evaluation, C=EG"
+          printf 'signingConfig.storeFile=%s/src/eval.jks\nsigningConfig.storePassword=evaleval\nsigningConfig.keyAlias=eval\nsigningConfig.keyPassword=evaleval\n' "$GITHUB_WORKSPACE" > keystore.properties
+      - name: Build signed release APK
+        run: |
+          cd src
+          ./gradlew assembleGithubRelease --no-daemon --stacktrace
+      - name: Record APK sizes
+        run: |
+          cd src/app/build/outputs/apk/github/release
+          ls -l *.apk | tee sizes.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: src/app/build/outputs/apk/github/release/*.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-sizes
+          path: src/app/build/outputs/apk/github/release/sizes.txt
+
+  device-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the app on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: bash ci/device-test.sh
+      - name: Collect device output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-test-output
+          path: |
+            out/
+            logcat/
+          retention-days: 14
