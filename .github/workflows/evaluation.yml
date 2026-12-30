@@ -1,5 +1,7 @@
 name: evaluation-build-and-device-test
 # Temporary evaluation scaffolding for YTDLnis (GPL-3.0). The upstream source is cloned inside the build job.
+permissions:
+  contents: write
 on:
   workflow_dispatch:
   push:
@@ -85,14 +87,15 @@ jobs:
             out/
             logcat/
           retention-days: 14
-      - name: Publish screenshots into the repo
+      - name: Publish screenshots and UI dumps into the repo
         if: always()
         run: |
           git config user.email "ci@example.com"
           git config user.name "ci"
           mkdir -p shots
           cp out/*.png shots/ 2>/dev/null || true
-          ls -l shots | head -20
+          cp out/ui/*.xml shots/ 2>/dev/null || true
+          ls shots | head -30
           git add shots
           git commit -m "device screenshots [skip ci]" || true
-          git push || true
+          git push origin HEAD:main || true
