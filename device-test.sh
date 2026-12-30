@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Evaluation device test: installs the built APK, drives the app's own share-intent
-# download path, records screenshots, logcat and every downloaded file, and probes each file.
+# download path, records screenshots, the app's own logcat, and probes every downloaded file.
 set -u
 PKG=com.deniscerri.ytdl
 DIR=/sdcard/Download/YTDLnis
@@ -9,7 +9,6 @@ APK=$(ls apks/*x86_64*release*.apk 2>/dev/null | head -1)
 [ -z "${APK:-}" ] && APK=$(ls apks/*universal*release*.apk 2>/dev/null | head -1)
 [ -z "${APK:-}" ] && APK=$(ls apks/*.apk | head -1)
 echo "APK: $APK"
-echo "$APK" > out/apk-used.txt
 adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
 adb shell settings put global window_animation_scale 0 || true
@@ -21,10 +20,10 @@ adb shell svc power stayon true || true
 
 shot() { adb exec-out screencap -p > "out/$1.png"; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "out/ui/$1.xml" >/dev/null 2>&1; }
 count_media() { adb shell "find $DIR -type f 2>/dev/null | wc -l" | tr -d '\r' ; }
-show_errors() { adb logcat -d | grep -iE "error|exception|unable|failed|denied|blocked|not available|sign in" | tail -8 | cut -c1-220; }
+applog() { P=$(adb shell pidof "$PKG" | tr -d '\r'); if [ -n "$P" ]; then adb logcat -d --pid="$P" | tail -25 | cut -c1-200; else echo "app process not running"; fi; }
 
 adb install -r -g "$APK" 2>&1 | tee out/install.txt
-adb shell pm list packages | grep -q "$PKG" && echo "installed: yes" | tee -a out/install.txt
+adb shell pm list packages | grep -q "$PKG" && echo "installed: yes"
 adb logcat -c
 adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1
 sleep 12
@@ -49,7 +48,7 @@ run_link() {
   after=$(count_media)
   adb logcat -d > "logcat/$name.txt" 2>/dev/null
   echo "RESULT $name files_before=$before files_after=$after waited_s=$((i*4)) new=$((after-before))"
-  echo "LOGTAIL $name:"; show_errors
+  echo "APPLOG $name:"; applog
   shot "dl-$name"
 }
 
@@ -66,12 +65,11 @@ echo "=== file listing with sizes"
 adb shell "find $DIR -type f -exec ls -l {} \;" | tee out/file-listing.txt
 adb pull "$DIR" out/media 2>&1 | tail -2
 echo "=== ffprobe of every downloaded file"
-for f in $(find out/media -type f 2>/dev/null); do
+find out/media -type f -print0 2>/dev/null | while IFS= read -r -d '' f; do
   echo "FILE $f ($(stat -c%s "$f") bytes)"
-  ffprobe -v error -show_entries stream=codec_type,codec_name,duration -of default=noprint_wrappers=1 "$f" 2>&1 | tr '\n' ' '
+  ffprobe -v error -show_entries stream=codec_type,codec_name,duration -of default=noprint_wrappers=1 "$f" < /dev/null 2>&1 | tr '\n' ' '
   echo ""
 done
 adb logcat -d > logcat/full-session.txt 2>/dev/null
-adb shell dumpsys package "$PKG" > out/package-info.txt 2>/dev/null
 shot 99-final
 echo "=== done"
