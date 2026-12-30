@@ -23,16 +23,18 @@ jobs:
           if [ ! -x "$SDKMGR" ]; then SDKMGR=$(ls -d /usr/local/lib/android/sdk/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1); fi
           yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
           "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" 2>&1 | tail -3
-      - name: Create evaluation keystore
-        run: |
-          cd src
-          keytool -genkeypair -v -keystore eval.jks -alias eval -keyalg RSA -keysize 4096 -validity 3650 -storepass evaleval -keypass evaleval -dname "CN=Evaluation Only, O=Evaluation, C=EG"
-          printf 'signingConfig.storeFile=%s/src/eval.jks\nsigningConfig.storePassword=evaleval\nsigningConfig.keyAlias=eval\nsigningConfig.keyPassword=evaleval\n' "$GITHUB_WORKSPACE" > keystore.properties
-      - name: Build signed release APK
+      - name: Prepare project files
         run: |
           cd src
           chmod +x gradlew
-          sh ./gradlew assembleGithubRelease --no-daemon --stacktrace
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          keytool -genkeypair -v -keystore eval.jks -alias eval -keyalg RSA -keysize 4096 -validity 3650 -storepass evaleval -keypass evaleval -dname "CN=Evaluation Only, O=Evaluation, C=EG"
+          printf 'signingConfig.storeFile=%s/src/eval.jks\nsigningConfig.storePassword=evaleval\nsigningConfig.keyAlias=eval\nsigningConfig.keyPassword=evaleval\n' "$GITHUB_WORKSPACE" > keystore.properties
+          ls -la local.properties keystore.properties
+      - name: Build signed release APK
+        run: |
+          cd src
+          sh ./gradlew assembleGithubRelease --no-daemon --console=plain --stacktrace
       - name: Record APK sizes
         run: |
           cd src/app/build/outputs/apk/github/release
