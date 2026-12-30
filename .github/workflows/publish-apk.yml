@@ -9,7 +9,7 @@ on:
   push:
     branches: [ main ]
     paths:
-      - '.github/workflows/publish-release.yml'
+      - '.github/workflows/publish-apk.yml'
 
 jobs:
   publish:
@@ -33,6 +33,7 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: gitbhub998-collab/bemo-downloader-eval
         run: |
           cat > NOTES.md <<'EOF'
           Evaluation build of upstream YTDLnis 1.9.2 - NOT the Bemo release.
