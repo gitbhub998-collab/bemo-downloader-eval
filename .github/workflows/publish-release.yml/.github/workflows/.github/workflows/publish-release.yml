@@ -1,0 +1,60 @@
+name: publish-eval-apk
+# Publishes the arm64 APK from a green evaluation build as a downloadable release asset.
+# This is an UNMODIFIED upstream YTDLnis 1.9.2 build (GPL-3.0) signed with a throwaway test
+# key so it can be installed on a real phone for evaluation. It is NOT the Bemo rebrand.
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/publish-release.yml'
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Download the APKs from the green evaluation build
+        uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+          run-id: 52849371538
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Show what we got
+        run: ls -l apks
+
+      - name: Checksums
+        run: sha256sum apks/*.apk | tee SHA256SUMS.txt
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > NOTES.md <<'EOF'
+          Evaluation build of upstream YTDLnis 1.9.2 - NOT the Bemo release.
+
+          What this is: unmodified upstream source (deniscerri/ytdlnis, commit 1903dfd), GPL-3.0,
+          built from source by GitHub Actions and signed with a throwaway test key so it can be
+          installed on a real phone for evaluation.
+
+          What it is not: it is not the Bemo rebrand, it carries no Bemo branding, and it is not an
+          official YTDLnis release.
+
+          Source: https://github.com/deniscerri/ytdlnis/tree/1903dfd5e1dcb694b82b0623fc9d1ed6ae68bea3
+          Licence: GPL-3.0
+
+          Install notes:
+          - arm64 only (most modern Android phones). Package name com.deniscerri.ytdl.
+          - Signed with a different key than the Play Store or F-Droid builds, so Android will
+            refuse to install it over an existing YTDLnis install. Uninstall the store version
+            first if the installer complains.
+          - Anyone with the link can download it.
+          EOF
+          gh release delete eval-build-1.9.2 --yes --cleanup-tag || true
+          gh release create eval-build-1.9.2 $(ls apks/*arm64*.apk) SHA256SUMS.txt \
+            --title "Evaluation build - upstream YTDLnis 1.9.2 (arm64)" \
+            --notes-file NOTES.md
