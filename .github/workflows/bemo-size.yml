@@ -1,0 +1,45 @@
+name: bemo-size
+# Evaluation only: builds the same upstream tree with the two agreed cuts applied, to measure the real size.
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream source
+        run: git clone --depth 1 https://github.com/deniscerri/ytdlnis.git src
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK packages
+        run: |
+          SDKMGR="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then SDKMGR=$(ls -d /usr/local/lib/android/sdk/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1); fi
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" 2>&1 | tail -3
+      - name: Apply Bemo cuts
+        run: |
+          cd src
+          chmod +x gradlew
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          keytool -genkeypair -v -keystore eval.jks -alias eval -keyalg RSA -keysize 4096 -validity 3650 -storepass evaleval -keypass evaleval -dname "CN=Evaluation Only, O=Evaluation, C=EG"
+          printf 'signingConfig.storeFile=%s/src/eval.jks\nsigningConfig.storePassword=evaleval\nsigningConfig.keyAlias=eval\nsigningConfig.keyPassword=evaleval\n' "$GITHUB_WORKSPACE" > keystore.properties
+          sed -i 's/applicationId "com.deniscerri.ytdl"/applicationId "com.bemo.downloader"/' app/build.gradle
+          sed -i "s|^        vectorDrawables {|        resourceConfigurations += ['en', 'ar']\n        vectorDrawables {|" app/build.gradle
+          sed -i '/ytdlnis_packages.bash/d' app/build.gradle
+          sed -i 's/android:label="YTDLnis"/android:label="Bemo"/' app/src/main/AndroidManifest.xml
+          echo "--- cuts applied:"
+          grep -n 'applicationId\|resourceConfigurations' app/build.gradle
+          grep -c 'packages.bash' app/build.gradle || true
+          grep -n 'android:label' app/src/main/AndroidManifest.xml | head -2
+      - name: Build with cuts
+        run: |
+          cd src
+          sh ./gradlew assembleGithubRelease --no-daemon --console=plain
+      - name: Record sizes
+        run: |
+          cd src/app/build/outputs/apk/github/release
+          ls -l *.apk
