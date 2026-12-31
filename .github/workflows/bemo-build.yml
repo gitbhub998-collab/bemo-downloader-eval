@@ -40,6 +40,80 @@ jobs:
           grep -n 'resourceConfigurations' app/build.gradle
           ls -l app/src/main/res/mipmap-xxxhdpi/ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
 
+      - name: Bemo toolbar title fix
+        run: |
+          cd src
+          git apply ../fix-name.patch
+          echo "--- toolbar title now comes from app_name"
+          grep -n "getString(R.string.app_name)" app/src/main/java/com/deniscerri/ytdl/util/ThemeUtil.kt
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK packages
+        run: |
+          SDKMGR="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then SDKMGR=$(ls -d /usr/local/lib/android/sdk/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1); fi
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" 2>&1 | tail -3
+
+      - name: Signing config from the stable Bemo keystore
+        env:
+          KS_B64: ${{ secrets.BEMO_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.BEMO_KEYSTORE_PASSWORD }}
+        run: |
+          cd src
+          printf '%s' "$KS_B64" | base64 -d > bemo-release.jks
+# Builds the Bemo rebrand: upstream YTDLnis 1.9.2 source at commit 1903dfd, with the
+# bemo-rebrand patch set applied, signed with the project's stable Bemo keystore held in
+# the BEMO_KEYSTORE_B64 / BEMO_KEYSTORE_PASSWORD repo secrets, and published as a release.
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/bemo-build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get upstream source at v1.9.2
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/deniscerri/ytdlnis.git src
+          cd src
+          git checkout 1903dfd5e1dcb694b82b0623fc9d1ed6ae68bea3
+          git log --oneline -1
+
+      - name: Apply the Bemo rebrand
+        run: |
+          base64 -d bemo-payload.b64 > /tmp/payload.tar.gz
+          mkdir -p /tmp/payload
+          tar xzf /tmp/payload.tar.gz -C /tmp/payload
+          cd src
+          git apply /tmp/payload/bemo-rebrand.patch
+          cp -r /tmp/payload/overlay/. .
+          echo "--- identity check"
+          grep -n 'applicationId' app/build.gradle | head -2
+          grep -n 'name="app_name"' app/src/main/res/values/strings.xml app/src/main/res/values-ar/strings.xml
+          grep -n 'resourceConfigurations' app/build.gradle
+          ls -l app/src/main/res/mipmap-xxxhdpi/ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+
+      - name: Bemo toolbar title fix
+        run: |
+          cd src
+          git apply ../fix-name.patch
+          echo "--- toolbar title now comes from app_name"
+          grep -n "getString(R.string.app_name)" app/src/main/java/com/deniscerri/ytdl/util/ThemeUtil.kt
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
