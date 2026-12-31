@@ -31,13 +31,8 @@ jobs:
           if [ -z "${BT:-}" ]; then BT=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -1); fi
           echo "build-tools $BT"
           printf '%s' "$KS_B64" | base64 -d > bemo-release.jks
-          echo "=== rebuilding the zip so no old signing block survives"
-          rm -rf unz && mkdir unz && cd unz && unzip -q ../in.apk && rm -rf META-INF/*.SF META-INF/*.RSA META-INF/*.DSA META-INF/MANIFEST.MF
-          zip -q -r -X ../clean.apk * && cd ..
-          echo "=== entries must not start with ./"
-          unzip -l clean.apk | awk '{print $4}' | grep -c '^\./' || echo "no ./ entries"
-          ls -l clean.apk
-          "$BT/zipalign" -p -f 4 clean.apk aligned.apk
+          echo "=== align the original APK (keeps resources.arsc stored)"
+          "$BT/zipalign" -p -f 4 in.apk aligned.apk
           echo "=== step 1: v1 only"
           "$BT/apksigner" sign --ks bemo-release.jks --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --ks-key-alias bemo --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled false --v3-signing-enabled false --out v1.apk aligned.apk 2>&1
           echo "SIGN1_EXIT=$?"
@@ -49,6 +44,8 @@ jobs:
           echo "SIGN2_EXIT=$?"
           ls -l bemo-compat.apk
           sha256sum bemo-compat.apk | tee bemo-compat.apk.sha256
+          echo "=== resources.arsc must be STORED (compress_type 0)"
+          unzip -v bemo-compat.apk | grep resources.arsc || true
           echo "=== final verify"
           "$BT/apksigner" verify --verbose --print-certs bemo-compat.apk 2>&1 | head -24
 
