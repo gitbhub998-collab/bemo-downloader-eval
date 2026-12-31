@@ -19,7 +19,7 @@ jobs:
 
       - name: Fetch the APK
         run: |
-          curl -sSL -o bemo.apk 'https://github.com/gitbhub998-collab/bemo-downloader-eval/releases/download/bemo-eval-1/bemo.apk'
+          curl -sSL -o bemo.apk 'https://github.com/gitbhub998-collab/bemo-downloader-eval/releases/download/bemo-eval-1/YTDLnis-1.9.2-arm64-v8a-release-github.apk'
           ls -l bemo.apk
           sha256sum bemo.apk
 
