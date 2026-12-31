@@ -46,6 +46,14 @@ jobs:
           emulator-boot-timeout: 900
           script: bash bemo-shots.sh
 
+      - name: Upload the screenshots as an artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bemo-shots
+          path: out/
+          retention-days: 14
+
       - name: Publish the screenshots into the repo
         if: always()
         run: |
@@ -55,6 +63,9 @@ jobs:
           cp out/*.png shots-bemo/ 2>/dev/null || true
           cp out/final-ui.xml shots-bemo/ 2>/dev/null || true
           ls -l shots-bemo | head -25
-          git add shots-bemo
-          git commit -m "bemo screenshots [skip ci]" || true
-          git push origin HEAD:main || true
+          echo "=== out dir"
+          ls -l out | head -25
+          git add -A shots-bemo
+          git status --short
+          git commit -m "bemo screenshots [skip ci]" && echo COMMITTED || echo COMMIT_FAILED
+          git push origin HEAD:main && echo PUSHED || echo PUSH_FAILED
