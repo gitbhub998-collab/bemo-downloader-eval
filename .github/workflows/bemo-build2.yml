@@ -1,0 +1,119 @@
+name: bemo-build2
+# Builds the Bemo rebrand: upstream YTDLnis 1.9.2 source at commit 1903dfd, with the
+# bemo-rebrand patch set applied, signed with the project's stable Bemo keystore held in
+# the BEMO_KEYSTORE_B64 / BEMO_KEYSTORE_PASSWORD repo secrets, and published as a release.
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/bemo-build2.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get upstream source at v1.9.2
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/deniscerri/ytdlnis.git src
+          cd src
+          git checkout 1903dfd5e1dcb694b82b0623fc9d1ed6ae68bea3
+          git log --oneline -1
+
+      - name: Apply the Bemo rebrand
+        run: |
+          base64 -d bemo-payload.b64 > /tmp/payload.tar.gz
+          mkdir -p /tmp/payload
+          tar xzf /tmp/payload.tar.gz -C /tmp/payload
+          cd src
+          git apply /tmp/payload/bemo-rebrand.patch
+          cp -r /tmp/payload/overlay/. .
+          echo "--- identity check"
+          grep -n 'applicationId' app/build.gradle | head -2
+          grep -n 'name="app_name"' app/src/main/res/values/strings.xml app/src/main/res/values-ar/strings.xml
+          grep -n 'resourceConfigurations' app/build.gradle
+          ls -l app/src/main/res/mipmap-xxxhdpi/ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+
+      - name: Bemo toolbar title fix
+        run: |
+          cd src
+          git apply ../fix-name.patch
+          echo "--- toolbar title now comes from app_name"
+          grep -n "getString(R.string.app_name)" app/src/main/java/com/deniscerri/ytdl/util/ThemeUtil.kt
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK packages
+        run: |
+          SDKMGR="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then SDKMGR=$(ls -d /usr/local/lib/android/sdk/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1); fi
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" 2>&1 | tail -3
+
+      - name: Signing config from the stable Bemo keystore
+        env:
+          KS_B64: ${{ secrets.BEMO_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.BEMO_KEYSTORE_PASSWORD }}
+        run: |
+          cd src
+          printf '%s' "$KS_B64" | base64 -d > bemo-release.jks
+          keytool -list -v -keystore bemo-release.jks -storepass "$KS_PASS" | grep -iE 'Alias name|Owner|SHA256' | head -6
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          printf 'signingConfig.storeFile=%s/src/bemo-release.jks\nsigningConfig.storePassword=%s\nsigningConfig.keyAlias=bemo\nsigningConfig.keyPassword=%s\n' "$GITHUB_WORKSPACE" "$KS_PASS" "$KS_PASS" > keystore.properties
+          chmod +x gradlew
+
+      - name: Build the signed release APK
+        run: |
+          cd src
+          sh ./gradlew assembleGithubRelease --no-daemon --console=plain
+
+      - name: Sizes and hashes
+        run: |
+          cd src/app/build/outputs/apk/github/release
+          ls -l *.apk | tee /tmp/sizes.txt
+          sha256sum *.apk | tee /tmp/SHA256SUMS.txt
+
+      - name: Verify the signature on the arm64 APK
+        run: |
+          APK=$(ls src/app/build/outputs/apk/github/release/*arm64*.apk)
+          echo "APK=$APK"
+          stat -c '%s bytes' "$APK"
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --print-certs "$APK" | head -14
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: gitbhub998-collab/bemo-downloader-eval
+        run: |
+          cat > NOTES.md <<'EOF'
+          Bemo 1.9.2, evaluation build 1 (arm64).
+
+          What this is: upstream YTDLnis 1.9.2 source (commit 1903dfd, GPL-3.0) with the Bemo
+          rebrand applied: app name Bemo / بيمو, package com.bemo.downloader, Arabic and English
+          only, terminal and bash component removed, own icon. Built from source by GitHub
+          Actions and signed with the project's stable Bemo key.
+
+          Source of the upstream code: https://github.com/deniscerri/ytdlnis/tree/1903dfd5e1dcb694b82b0623fc9d1ed6ae68bea3
+          Licence: GPL-3.0.
+
+          Install notes:
+          - arm64 only (most modern Android phones). Package com.bemo.downloader.
+          - Signed with the Bemo key, so later Bemo builds install over this one. Nothing else
+            on the phone shares this package name, so it installs alongside any other app.
+          - Anyone with the link can download it.
+          EOF
+          gh release delete bemo-eval-1 --yes --cleanup-tag || true
+          gh release create bemo-eval-1 $(ls src/app/build/outputs/apk/github/release/*arm64*.apk) /tmp/SHA256SUMS.txt \
+            --title "Bemo 1.9.2 - evaluation build 1 (arm64)" \
+            --notes-file NOTES.md
