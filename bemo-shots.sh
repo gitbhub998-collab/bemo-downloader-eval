@@ -14,7 +14,12 @@ adb shell input keyevent 82
 adb shell svc power stayon true
 
 shot() { adb exec-out screencap -p > "out/$1.png"; echo "SHOT $1"; }
-dumpui() { adb shell uiautomator dump --compressed /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1; }
+dumpui() {
+  OUT=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
+  echo "DUMP: $OUT"
+  adb pull /sdcard/ui.xml /tmp/ui.xml 2>&1 | tail -1
+  echo "DUMP_BYTES: $(wc -c < /tmp/ui.xml 2>/dev/null)"
+}
 texts() { dumpui; tr '<' '\n' < /tmp/ui.xml | grep -o 'text="[^"]*"' | grep -v 'text=""' | head -"${1:-24}"; }
 tap() {
   WANT="$1"
@@ -32,6 +37,8 @@ tap() {
   sleep 2
   return 0
 }
+
+tapxy() { adb shell input tap "$1" "$2"; echo "TAPXY $1,$2 ($3)"; sleep 2; }
 
 echo "=== install"
 adb install -r bemo.apk 2>&1 | tail -2
@@ -69,6 +76,16 @@ tap "Use cookies" && { sleep 2; shot 16-cookies-switch; }
 tap "New cookie" && { sleep 3; shot 17-new-cookie-sheet; }
 echo "=== screen text on Cookies"
 texts 24
+
+echo "=== coordinate pass on the bottom navigation (1080x2400)"
+tapxy 135 2280 nav1
+shot 20-nav1
+tapxy 405 2280 nav2
+shot 21-nav2
+tapxy 675 2280 nav3
+shot 22-nav3
+tapxy 945 2280 nav4
+shot 23-nav4
 
 echo "=== final focus"
 adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus
