@@ -7,6 +7,9 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell settings put global heads_up_notifications_enabled 0
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put global anr_show_background 0
+adb shell setprop persist.sys.dropbox.anr 0 2>/dev/null || true
 adb shell settings put global development_settings_enabled 1
 echo "=== install"
 adb install -r bemo.apk || echo INSTALL_FAILED
@@ -32,6 +35,8 @@ tap_text(){
   return 0
 }
 
+adb shell am force-stop com.google.android.apps.nexuslauncher 2>/dev/null || true
+sleep 2
 echo "=== launch"
 adb shell am start -n $PKG/com.deniscerri.ytdl.MainActivity
 sleep 20
@@ -46,7 +51,7 @@ dumpnow; echo "--- texts"; texts
 
 echo "=== walk the wizard"
 for i in 1 2 3 4 5 6 7 8 9 10; do
-  if tap_text "Next"; then :; elif tap_text "Get started"; then :; elif tap_text "Allow"; then :; elif tap_text "Done"; then :; elif tap_text "Finish"; then :; else echo "NO_BUTTON at step $i"; break; fi
+  if tap_text "Wait"; then :; elif tap_text "Next"; then :; elif tap_text "Get started"; then :; elif tap_text "Allow"; then :; elif tap_text "Done"; then :; elif tap_text "Finish"; then :; else echo "NO_BUTTON at step $i"; break; fi
   dumpnow >/dev/null
   echo "--- after tap $i"; texts | head -12
   shot "30-wizard-$i"
