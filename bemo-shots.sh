@@ -47,7 +47,14 @@ adb logcat -c
 
 echo "=== launch"
 adb shell am start -n com.bemo.downloader/com.deniscerri.ytdl.MainActivity
-sleep 12
+sleep 4
+echo "=== focus 4s after start"
+adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus
+echo "=== pid"
+adb shell pidof com.bemo.downloader
+echo "=== crash log"
+adb logcat -d 2>/dev/null | grep -iE "AndroidRuntime|FATAL|com.bemo.downloader|Force finishing|Unable to start" | tail -40
+sleep 8
 shot 01-first-launch
 echo "=== screen text after launch"
 texts 20
