@@ -1,7 +1,7 @@
 name: bemo-compat
-# Maximum-compatibility build of the SAME Bemo APK: no rebuild, the published arm64 APK is
-# stripped of its v2-only signature, realigned, and re-signed with v1 + v2 + v3 using the
-# same stable Bemo keystore. Published as bemo-compat.apk on the same release.
+# Builds the SAME Bemo rebrand a second time with maximum-compatibility signing:
+# v1 (JAR) + v2 + v3, all enabled in the AGP signing config, same stable keystore, same source,
+# same payload. Published as bemo-compat.apk on the same release.
 permissions:
   contents: write
 on:
@@ -12,46 +12,98 @@ on:
       - '.github/workflows/bemo-compat.yml'
 
 jobs:
-  resign:
+  build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
-      - name: Fetch the published arm64 APK
-        run: |
-          curl -sSL -o in.apk 'https://github.com/gitbhub998-collab/bemo-downloader-eval/releases/download/bemo-eval-1/YTDLnis-1.9.2-arm64-v8a-release-github.apk'
-          ls -l in.apk
-          sha256sum in.apk
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Strip the old signature, align, re-sign with v1 + v2 + v3
+      - name: Get upstream source at v1.9.2
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/deniscerri/ytdlnis.git src
+          cd src
+          git checkout 1903dfd5e1dcb694b82b0623fc9d1ed6ae68bea3
+          git log --oneline -1
+
+      - name: Apply the Bemo rebrand
+        run: |
+          base64 -d bemo-payload.b64 > /tmp/payload.tar.gz
+          mkdir -p /tmp/payload
+          tar xzf /tmp/payload.tar.gz -C /tmp/payload
+          cd src
+          git apply /tmp/payload/bemo-rebrand.patch
+          cp -r /tmp/payload/overlay/. .
+          grep -n 'applicationId' app/build.gradle | head -2
+          grep -n 'name="app_name"' app/src/main/res/values/strings.xml app/src/main/res/values-ar/strings.xml
+
+      - name: Enable v1 + v2 + v3 signing in the AGP signing config
+        run: |
+          cd src
+          cat >> app/build.gradle <<'EOF'
+
+          // Maximum-compatibility signing: JAR (v1) as well as v2 and v3, so an installer
+          // that only understands the old JAR signature still accepts the APK.
+          android {
+              signingConfigs {
+                  release {
+                      enableV1Signing true
+                      enableV2Signing true
+                      enableV3Signing true
+                  }
+              }
+          }
+          EOF
+          tail -16 app/build.gradle
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK packages
+        run: |
+          SDKMGR="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then SDKMGR=$(ls -d /usr/local/lib/android/sdk/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1); fi
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" 2>&1 | tail -3
+
+      - name: Signing config from the stable Bemo keystore
         env:
           KS_B64: ${{ secrets.BEMO_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.BEMO_KEYSTORE_PASSWORD }}
         run: |
-          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* 2>/dev/null | sort -V | tail -1)
-          if [ -z "${BT:-}" ]; then BT=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -1); fi
-          echo "build-tools $BT"
+          cd src
           printf '%s' "$KS_B64" | base64 -d > bemo-release.jks
-          keytool -list -v -keystore bemo-release.jks -storepass "$KS_PASS" | grep -iE 'Alias name|Owner|SHA256' | head -4
-          echo "=== dropping the existing v2-only signature"
-          zip -q -d in.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/MANIFEST.MF' || true
-          echo "=== aligning"
-          "$BT/zipalign" -p -f 4 in.apk aligned.apk
-          "$BT/zipalign" -c -v 4 aligned.apk | tail -3
-          echo "=== signing v1 + v2 + v3"
-          "$BT/apksigner" sign \
-            --ks bemo-release.jks --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --ks-key-alias bemo \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out bemo-compat.apk aligned.apk
-          ls -l bemo-compat.apk
-          sha256sum bemo-compat.apk | tee bemo-compat.apk.sha256
-          echo "=== verify"
-          "$BT/apksigner" verify --verbose --print-certs bemo-compat.apk 2>&1 | head -24
+          keytool -list -v -keystore bemo-release.jks -storepass "$KS_PASS" | grep -iE 'Alias name|Owner|SHA256' | head -6
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          printf 'signingConfig.storeFile=%s/src/bemo-release.jks\nsigningConfig.storePassword=%s\nsigningConfig.keyAlias=bemo\nsigningConfig.keyPassword=%s\n' "$GITHUB_WORKSPACE" "$KS_PASS" "$KS_PASS" > keystore.properties
+          chmod +x gradlew
 
-      - name: Upload as bemo-compat.apk
+      - name: Build the signed release APK
+        run: |
+          cd src
+          sh ./gradlew assembleGithubRelease --no-daemon --console=plain
+
+      - name: Verify the signature schemes on the arm64 APK
+        run: |
+          APK=$(ls src/app/build/outputs/apk/github/release/*arm64*.apk)
+          echo "APK=$APK"
+          stat -c '%s bytes' "$APK"
+          sha256sum "$APK" | tee /tmp/bemo-compat.apk.sha256
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" 2>&1 | head -24
+
+      - name: Create the release asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: gitbhub998-collab/bemo-downloader-eval
         run: |
+          APK=$(ls src/app/build/outputs/apk/github/release/*arm64*.apk)
+          cp "$APK" bemo-compat.apk
+          ls -l bemo-compat.apk
+          sha256sum bemo-compat.apk | tee bemo-compat.apk.sha256
           gh release upload bemo-eval-1 bemo-compat.apk bemo-compat.apk.sha256 --clobber
           echo "=== assets now on the release"
           gh release view bemo-eval-1 --json assets -q '.assets[] | "\(.name) \(.size)"'
