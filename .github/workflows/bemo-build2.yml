@@ -117,3 +117,12 @@ jobs:
           gh release create bemo-eval-1 $(ls src/app/build/outputs/apk/github/release/*arm64*.apk) /tmp/SHA256SUMS.txt \
             --title "Bemo 1.9.2 - evaluation build 1 (arm64)" \
             --notes-file NOTES.md
+
+      - name: Also publish the x86_64 build (emulator test only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          X=$(ls src/app/build/outputs/apk/github/release/*x86_64*.apk)
+          cp "$X" /tmp/bemo-x86_64-test.apk
+          gh release upload bemo-eval-1 /tmp/bemo-x86_64-test.apk --clobber
+          gh release view bemo-eval-1 --json assets -q '.assets[] | .name + " " + (.size|tostring)'
