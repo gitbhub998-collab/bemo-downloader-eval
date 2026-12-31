@@ -56,13 +56,25 @@ done
 shot 10-after-onboarding
 dumpnow; echo "--- main texts"; texts
 
-echo "=== send a direct mp4 to the app"
-A shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://download.samplelib.com/mp4/sample-5s.mp4" -n $PKG/com.deniscerri.ytdl.MainActivity
-sleep 8
-shot 40-share-dialog
-dumpnow; echo "--- dialog texts"; texts
-if tap_text "Download"; then :; else echo "NO_DOWNLOAD_BUTTON - tapping bottom-right FAB"; tap 950 2150; fi
-sleep 30
+echo "=== toolbar check"
+dumpnow >/dev/null
+echo "TOOLBAR_TEXTS:"; texts | head -5
+echo "=== paste a direct mp4 url into the search box"
+tap 541 405
+sleep 3
+URL='https://download.samplelib.com/mp4/sample-5s.mp4'
+ESC=$(echo "$URL" | sed 's/:/\\:/g')
+echo "TYPING $ESC"
+timeout 25 adb shell input text "$ESC" || echo "INPUT_TEXT_FAILED"
+sleep 3
+shot 40-url-typed
+dumpnow; echo "--- after typing texts"; texts
+timeout 12 adb shell input keyevent 66
+sleep 10
+shot 41-after-enter
+dumpnow; echo "--- after enter texts"; texts
+if tap_text "Download"; then :; elif tap_text "DOWNLOAD"; then :; else echo "NO_DOWNLOAD_BUTTON - tapping bottom-right FAB"; tap 950 2150; fi
+sleep 40
 shot 50-after-download
 dumpnow; echo "--- after download texts"; texts
 echo "=== downloads"
