@@ -1,78 +1,75 @@
 #!/bin/bash
 PKG=com.bemo.downloader
 OUT=out; mkdir -p $OUT
-adb wait-for-device
-adb shell settings put global window_animation_scale 0
-adb shell settings put global transition_animation_scale 0
-adb shell settings put global animator_duration_scale 0
-adb shell settings put secure immersive_mode_confirmations confirmed
-adb shell settings put global heads_up_notifications_enabled 0
-adb shell settings put global hide_error_dialogs 1
-adb shell settings put global anr_show_background 0
-adb shell setprop persist.sys.dropbox.anr 0 2>/dev/null || true
-adb shell settings put global development_settings_enabled 1
+A(){ timeout 20 adb "$@" || echo "ADB_TIMEOUT:$*"; }
+A wait-for-device
+A shell settings put global window_animation_scale 0
+A shell settings put global transition_animation_scale 0
+A shell settings put global animator_duration_scale 0
+A shell settings put secure immersive_mode_confirmations confirmed
+A shell settings put global heads_up_notifications_enabled 0
+A shell settings put global hide_error_dialogs 1
+A shell settings put global development_settings_enabled 1
+echo "=== boot done"
+A shell getprop sys.boot_completed
 echo "=== install"
-adb install -r bemo.apk || echo INSTALL_FAILED
-adb shell pm list packages | grep bemo || true
-adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || true
-adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow 2>/dev/null || true
-adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow 2>/dev/null || true
-adb shell cmd deviceidle whitelist +$PKG 2>/dev/null || true
+A install -r bemo.apk
+A shell pm list packages | grep bemo || true
+A shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+A shell appops set $PKG SCHEDULE_EXACT_ALARM allow 2>/dev/null || true
+A shell cmd deviceidle whitelist +$PKG 2>/dev/null || true
 
-shot(){ adb exec-out screencap -p > $OUT/$1.png; echo "SHOT $1 $(stat -c %s $OUT/$1.png)"; }
-dumpnow(){ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml > $OUT/last.xml; echo "DUMP_BYTES $(stat -c %s $OUT/last.xml)"; }
-texts(){ tr '>' '\n' < $OUT/last.xml | grep -oE 'text="[^"]+"' | sed 's/text="//;s/"$//' | grep -v '^$' | head -40; }
+shot(){ timeout 25 adb exec-out screencap -p > $OUT/$1.png; echo "SHOT $1 $(stat -c %s $OUT/$1.png)"; }
+dumpnow(){ timeout 20 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; timeout 15 adb shell cat /sdcard/ui.xml > $OUT/last.xml 2>/dev/null; echo "DUMP_BYTES $(stat -c %s $OUT/last.xml)"; }
+texts(){ tr '>' '\n' < $OUT/last.xml | grep -oE 'text="[^"]+"' | sed 's/text="//;s/"$//' | grep -v '^$' | head -30; }
+tap(){ echo "TAP $1 $2"; timeout 12 adb shell input tap $1 $2; sleep 2; }
 tap_text(){
   local want="$1" b x y
-  dumpnow >/dev/null
+  [ -s $OUT/last.xml ] || return 1
   b=$(tr '>' '\n' < $OUT/last.xml | grep -F "text=\"$want\"" | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '[0-9]+' | tr '\n' ' ')
-  if [ -z "$b" ]; then echo "NO_TEXT:$want"; return 1; fi
+  [ -z "$b" ] && return 1
   set -- $b
   x=$(( ($1+$3)/2 )); y=$(( ($2+$4)/2 ))
-  echo "TAP '$want' at $x,$y"
-  adb shell input tap $x $y
-  sleep 2
+  tap $x $y
   return 0
 }
 
-adb shell am force-stop com.google.android.apps.nexuslauncher 2>/dev/null || true
-sleep 2
 echo "=== launch"
-adb shell am start -n $PKG/com.deniscerri.ytdl.MainActivity
+A shell am start -n $PKG/com.deniscerri.ytdl.MainActivity
 sleep 20
 echo "=== focus at 20s"
-adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -4
-adb shell dumpsys activity activities | grep -E 'topResumedActivity|ResumedActivity' | head -3
+A shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -4
+A shell dumpsys activity activities | grep -E 'topResumedActivity' | head -2
 echo "=== crash log"
-adb logcat -d -b crash | grep -E "FATAL|AndroidRuntime" | tail -20
-adb logcat -d | grep -E "FATAL EXCEPTION|$PKG.*AndroidRuntime" | tail -10
+timeout 15 adb logcat -d -b crash 2>/dev/null | grep -E "FATAL|AndroidRuntime" | tail -15
 shot 01-first-launch
 dumpnow; echo "--- texts"; texts
 
-echo "=== walk the wizard"
-for i in 1 2 3 4 5 6 7 8 9 10; do
-  if tap_text "Wait"; then :; elif tap_text "Next"; then :; elif tap_text "Get started"; then :; elif tap_text "Allow"; then :; elif tap_text "Done"; then :; elif tap_text "Finish"; then :; else echo "NO_BUTTON at step $i"; break; fi
+echo "=== wizard: text taps first, then fixed coordinates"
+for i in 1 2 3 4 5 6 7 8; do
+  if tap_text "Next"; then :; elif tap_text "Get started"; then :; elif tap_text "Allow"; then :; elif tap_text "Done"; then :; elif tap_text "Finish"; then :; else echo "NO_TEXT_BUTTON step $i -> coordinate tap"; tap 922 2242; fi
+  sleep 1
+  shot "30-step-$i"
   dumpnow >/dev/null
-  echo "--- after tap $i"; texts | head -12
-  shot "30-wizard-$i"
+  echo "--- after step $i"; texts | head -8
 done
-sleep 2
 shot 10-after-onboarding
 dumpnow; echo "--- main texts"; texts
 
 echo "=== send a direct mp4 to the app"
-adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://download.samplelib.com/mp4/sample-5s.mp4" -n $PKG/com.deniscerri.ytdl.MainActivity
+A shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://download.samplelib.com/mp4/sample-5s.mp4" -n $PKG/com.deniscerri.ytdl.MainActivity
 sleep 8
 shot 40-share-dialog
 dumpnow; echo "--- dialog texts"; texts
-if tap_text "Download"; then :; elif tap_text "DOWNLOAD"; then :; else echo "NO_DOWNLOAD_BUTTON"; fi
-sleep 25
+if tap_text "Download"; then :; else echo "NO_DOWNLOAD_BUTTON - tapping bottom-right FAB"; tap 950 2150; fi
+sleep 30
 shot 50-after-download
 dumpnow; echo "--- after download texts"; texts
-echo "=== downloads dir"
-adb shell ls -l /sdcard/Download/ || true
-adb shell find /sdcard -name '*.mp4' 2>/dev/null | head -10
+echo "=== downloads"
+A shell ls -l /sdcard/Download/
+timeout 20 adb shell find /sdcard -name '*.mp4' 2>/dev/null | head -10
 echo "=== final focus"
-adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -4
+A shell dumpsys window | grep -E 'mCurrentFocus' | head -2
 echo "=== final crash log"
-adb logcat -d -b crash | grep -E "FATAL|AndroidRuntime" | tail -20
+timeout 15 adb logcat -d -b crash 2>/dev/null | grep -E "FATAL|AndroidRuntime" | tail -15
+echo "=== done"
