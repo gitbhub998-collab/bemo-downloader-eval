@@ -33,7 +33,9 @@ jobs:
           printf '%s' "$KS_B64" | base64 -d > bemo-release.jks
           echo "=== rebuilding the zip so no old signing block survives"
           rm -rf unz && mkdir unz && cd unz && unzip -q ../in.apk && rm -rf META-INF/*.SF META-INF/*.RSA META-INF/*.DSA META-INF/MANIFEST.MF
-          zip -q -r -X ../clean.apk . && cd ..
+          zip -q -r -X ../clean.apk * && cd ..
+          echo "=== entries must not start with ./"
+          unzip -l clean.apk | awk '{print $4}' | grep -c '^\./' || echo "no ./ entries"
           ls -l clean.apk
           "$BT/zipalign" -p -f 4 clean.apk aligned.apk
           echo "=== step 1: v1 only"
