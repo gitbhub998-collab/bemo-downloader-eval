@@ -1,0 +1,104 @@
+name: apk-diagnose
+# Diagnoses the PUBLISHED arm64 Bemo APK without rebuilding it: signature schemes, manifest
+# sdk levels, resources.arsc compression and alignment, and a real adb install attempt.
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/apk-diagnose.yml'
+
+jobs:
+  inspect:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch the published APK
+        run: |
+          curl -sSL -o bemo.apk 'https://github.com/gitbhub998-collab/bemo-downloader-eval/releases/download/bemo-eval-1/YTDLnis-1.9.2-arm64-v8a-release-github.apk'
+          ls -l bemo.apk
+          sha256sum bemo.apk
+
+      - name: Signature schemes
+        run: |
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "${BT:-}" ]; then BT=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -1); fi
+          echo "build-tools $BT"
+          "$BT/apksigner" verify --verbose --print-certs bemo.apk 2>&1 | head -40
+
+      - name: Manifest facts
+        run: |
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "${BT:-}" ]; then BT=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -1); fi
+          echo "=== badging"
+          "$BT/aapt2" dump badging bemo.apk 2>&1 | head -14
+          echo "=== manifest flags"
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml bemo.apk 2>&1 | grep -iE 'testOnly|extractNativeLibs|minSdkVersion|targetSdkVersion|split|package=' | head -12
+
+      - name: Zip layout and alignment
+        run: |
+          echo "=== resources.arsc"
+          zipinfo -v bemo.apk 2>/dev/null | grep -B2 -A8 'resources.arsc' | head -20
+          echo "=== zipalign check"
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "${BT:-}" ]; then BT=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -1); fi
+          "$BT/zipalign" -c -v 4 bemo.apk 2>&1 | tail -6
+          echo "=== native libs"
+          unzip -l bemo.apk | grep 'lib/' | awk '{print $4}' | cut -d/ -f2 | sort | uniq -c
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install attempt on API 34 x86_64
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none
+          emulator-boot-timeout: 900
+          script: |
+            adb wait-for-device
+            echo "EMU_ABILIST: $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+            echo "EMU_SDK: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+            echo "=== adb install of the arm64 APK on this x86_64 emulator"
+            adb install -r bemo.apk > /tmp/install.txt 2>&1
+            echo "INSTALL_EXIT=$?"
+            cat /tmp/install.txt
+            echo "=== package present?"
+            adb shell pm list packages | grep -i bemo || echo "not installed"
+
+  install-arm64:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Fetch the published APK
+        run: |
+          curl -sSL -o bemo.apk 'https://github.com/gitbhub998-collab/bemo-downloader-eval/releases/download/bemo-eval-1/YTDLnis-1.9.2-arm64-v8a-release-github.apk'
+          ls -l bemo.apk
+      - name: Install attempt on an arm64 image
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: arm64-v8a
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect
+          emulator-boot-timeout: 1800
+          script: |
+            adb wait-for-device
+            echo "EMU_ABILIST: $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+            echo "EMU_SDK: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+            adb install -r bemo.apk > /tmp/install.txt 2>&1
+            echo "INSTALL_EXIT=$?"
+            cat /tmp/install.txt
+            adb shell pm list packages | grep -i bemo || echo "not installed"
